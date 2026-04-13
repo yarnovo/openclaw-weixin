@@ -18,6 +18,7 @@ import { downloadMediaFromItem } from "../media/media-download.js";
 import { logger } from "../util/logger.js";
 import { redactBody, redactToken } from "../util/redact.js";
 
+import { runBillingGate, recordBillingUsage } from "../jarvis-billing-check.js";
 import { isDebugMode } from "./debug-mode.js";
 import { sendWeixinErrorNotice } from "./error-notice.js";
 import {
@@ -269,6 +270,33 @@ export async function processOneMessage(
   if (contextToken) {
     setContextToken(deps.accountId, full.from_user_id ?? "", contextToken);
   }
+
+  // ─── jarvis billing gate ──────────────────────────────────────────────
+  // 在进入 dispatch 前先 check billing-service。如果 blocked，paywall 已发，直接 return。
+  try {
+    const gateDecision = await runBillingGate({
+      senderId,
+      accountId: deps.accountId,
+      config: deps.config,
+      sendParams: {
+        to: ctx.To,
+        contextToken: contextToken ?? undefined,
+        baseUrl: deps.baseUrl,
+        cdnBaseUrl: deps.cdnBaseUrl,
+        token: deps.token,
+      },
+      runtime: { log: deps.log, error: deps.errLog },
+    });
+    if (gateDecision === "blocked") {
+      logger.info(`[billing] blocked, skipping dispatch sender=${senderId}`);
+      return;
+    }
+  } catch (err) {
+    // 守护：gate 自己炸了不应该影响正常流程
+    deps.errLog(`[billing] runBillingGate threw: ${String(err)}`);
+  }
+  // ──────────────────────────────────────────────────────────────────────
+
   const humanDelay = deps.channelRuntime.reply.resolveHumanDelayConfig(deps.config, route.agentId);
 
   const hasTypingTicket = Boolean(deps.typingTicket);
@@ -423,6 +451,16 @@ export async function processOneMessage(
         }),
     });
     logger.debug(`dispatchReplyFromConfig: done agentId=${route.agentId ?? "(none)"}`);
+
+    // ─── jarvis billing usage increment ────────────────────────────────
+    // dispatch 成功后记账 1 条。fire-and-forget，失败只 log。
+    void recordBillingUsage({
+      senderId,
+      accountId: deps.accountId,
+      config: deps.config,
+      runtime: { log: deps.log, error: deps.errLog },
+    });
+    // ───────────────────────────────────────────────────────────────────
   } catch (err) {
     logger.error(
       `dispatchReplyFromConfig: error agentId=${route.agentId ?? "(none)"} err=${String(err)}`,
