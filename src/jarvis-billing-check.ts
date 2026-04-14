@@ -197,8 +197,10 @@ export async function runBillingGate(params: {
   runtime: RuntimeLike;
 }): Promise<GateDecision> {
   const { senderId, accountId, config, sendParams, runtime } = params;
-  const pluginCfg = (config as unknown as { plugins?: Record<string, { billing?: Partial<BillingConfig> }> })
-    ?.plugins?.["weixin-paid-plugin"];
+  // openclaw plugin config path: config.plugins.entries["<plugin-id>"].config.billing
+  const pluginCfg = (config as unknown as {
+    plugins?: { entries?: Record<string, { config?: { billing?: Partial<BillingConfig> } }> };
+  })?.plugins?.entries?.["weixin-paid-plugin"]?.config;
   const billingCfg = resolveBillingConfig(pluginCfg);
   if (!billingCfg.enabled) {
     return "allowed";
@@ -264,8 +266,9 @@ export async function recordBillingUsage(params: {
 }): Promise<void> {
   try {
     const { senderId, accountId, config, runtime } = params;
-    const pluginCfg = (config as unknown as { plugins?: Record<string, { billing?: Partial<BillingConfig> }> })
-      ?.plugins?.["weixin-paid-plugin"];
+    const pluginCfg = (config as unknown as {
+      plugins?: { entries?: Record<string, { config?: { billing?: Partial<BillingConfig> } }> };
+    })?.plugins?.entries?.["weixin-paid-plugin"]?.config;
     const billingCfg = resolveBillingConfig(pluginCfg);
     if (!billingCfg.enabled) return;
     if (!senderId) return;
